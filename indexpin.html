@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GuardTrack" />
+  <title>GuardTrack — QR Patrol Monitoring System</title>
+
+  <!-- Dynamic PWA Manifest -->
+  <link id="pwaManifest" rel="manifest" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- HTML5 QR Code Scanner Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+
+  <!-- QRCode.js Generator Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <!-- Firebase Compat SDKs (App + Firestore) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    @media print {
+      body * { visibility: hidden !important; }
+      #printableArea, #printableArea * { visibility: visible !important; }
+      #printableArea {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        background: white !important;
+        padding: 12mm;
+      }
+      .no-print { display: none !important; }
+      .print-card {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        border: 2px solid #0f172a !important;
+      }
+    }
+    #reader video {
+      border-radius: 0.75rem;
+      object-fit: cover;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-40 no-print">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-slate-950 text-lg">
+          GT
+        </div>
+        <div>
+          <h1 class="font-bold text-base leading-tight">GuardTrack Patrol</h1>
+          <p class="text-xs text-slate-400" id="headerShiftBadge">Detecting shift...</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span id="syncStatusBadge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
+          Offline Mode (Local)
+        </span>
+        <button onclick="manualSync()" id="syncBtn" class="hidden text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded-lg">
+          Sync Now
+        </button>
+        <button onclick="supButton()" id="supBtn" class="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded-lg">Supervisor</button>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="bg-slate-800 border-t border-slate-700 overflow-x-auto">
+      <div class="max-w-5xl mx-auto px-2 flex space-x-1">
+        <button onclick="switchTab('scanner')" id="tab-scanner" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 border-emerald-400 text-emerald-400 whitespace-nowrap">
+          1. Patrol Scanner
+        </button>
+        <button onclick="switchTab('logs')" id="tab-logs" class="sup-only nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">
+          2. Patrol Logs
+        </button>
+        <button onclick="switchTab('setup')" id="tab-setup" class="sup-only nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">
+          3. Guards & Locations
+        </button>
+        <button onclick="switchTab('qrprint')" id="tab-qrprint" class="sup-only nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">
+          4. QR Print Sheet
+        </button>
+        <button onclick="switchTab('share')" id="tab-share" class="sup-only nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium border-b-2 border-transparent text-slate-300 hover:text-white whitespace-nowrap">
+          5. Cloud & Share App
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Supervisor PIN modal -->
+  <div id="pinModal" class="hidden fixed inset-0 z-[60] bg-slate-900/70 flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl p-5 w-full max-w-xs space-y-3">
+      <h3 id="pinTitle" class="font-bold text-slate-800"></h3>
+      <p id="pinHint" class="text-xs text-slate-500"></p>
+      <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg tracking-widest" />
+      <input id="pinInput2" type="password" inputmode="numeric" autocomplete="off" placeholder="Confirm PIN" class="hidden w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg tracking-widest" />
+      <div class="flex gap-2">
+        <button onclick="submitPin()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl">OK</button>
+        <button onclick="closePinModal()" class="flex-1 bg-slate-200 text-slate-800 text-sm py-2.5 rounded-xl">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Flash Alert Banner -->
+  <div id="toastBanner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-md w-[92%] px-4 py-3 rounded-xl shadow-xl font-medium text-sm text-center transition-all"></div>
+
+  <!-- Main Content -->
+  <main class="max-w-5xl w-full mx-auto px-4 py-5 flex-1">
+
+    <!-- TAB 1: PATROL SCANNER -->
+    <section id="view-scanner" class="space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- Left: Guard Selection & Camera -->
+        <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="font-bold text-slate-800 text-base">Active Duty Guard</h2>
+            <span id="liveClock" class="text-xs font-mono bg-slate-100 px-2.5 py-1 rounded-md text-slate-700">--:--:--</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Select Guard on Duty</label>
+              <select id="activeGuardSelect" onchange="saveSelectedGuard()" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="">-- Choose Guard --</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Or Enter Guard ID / Name</label>
+              <input type="text" id="customGuardInput" oninput="saveSelectedGuard()" placeholder="e.g. G-101 Rajesh" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            </div>
+          </div>
+
+          <!-- Camera Viewport -->
+          <div class="bg-slate-950 rounded-xl p-3 text-center space-y-3">
+            <div id="reader" class="w-full overflow-hidden rounded-lg bg-slate-900 min-h-[220px] flex items-center justify-center text-slate-400 text-xs">
+              Camera preview is off. Tap "Start Camera Scanner" below.
+            </div>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button onclick="startScanner()" id="startCamBtn" class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm px-4 py-2.5 rounded-xl transition">
+                Start Camera Scanner
+              </button>
+              <button onclick="stopScanner()" id="stopCamBtn" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl transition">
+                Stop Camera
+              </button>
+            </div>
+          </div>
+
+          <!-- Desktop / Manual Fallback Simulator -->
+          <div class="sup-only border-t border-slate-200 pt-3">
+            <p class="text-xs font-semibold text-slate-500 mb-2">Quick Test / Manual Checkpoint Scan (No Camera Needed)</p>
+            <div class="flex gap-2">
+              <select id="manualCheckpointSelect" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                <option value="">-- Select Checkpoint to Simulate Scan --</option>
+              </select>
+              <button onclick="simulateManualScan()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-xl">
+                Record Scan
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Current Shift & Round Progress -->
+        <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="font-bold text-slate-800 text-base">Current Round Progress</h3>
+              <p class="text-xs text-slate-500" id="roundSummarySubtitle">0 of 0 checkpoints scanned</p>
+            </div>
+            <span id="currentRoundBadge" class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs">
+              Round #1
+            </span>
+          </div>
+
+          <div id="checkpointChecklist" class="space-y-2 max-h-[340px] overflow-y-auto">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: PATROL LOGS -->
+    <section id="view-logs" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-bold text-slate-800 text-base">Patrol Scan Logs</h2>
+            <p class="text-xs text-slate-500">All recorded scans with shift detection and round tracking</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <select id="filterShiftSelect" onchange="renderLogs()" class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-medium bg-white">
+              <option value="ALL">All Shifts</option>
+              <option value="Day Shift">Day Shift</option>
+              <option value="Night Shift">Night Shift</option>
+              <option value="Off-Shift">Off-Shift</option>
+            </select>
+            <button onclick="exportCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-xl">
+              Export CSV
+            </button>
+            <button onclick="clearLocalLogs()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold px-3 py-1.5 rounded-xl">
+              Clear Local Logs
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                <th class="py-2.5 px-2">Date & Time</th>
+                <th class="py-2.5 px-2">Guard</th>
+                <th class="py-2.5 px-2">Checkpoint</th>
+                <th class="py-2.5 px-2">Shift</th>
+                <th class="py-2.5 px-2">Round</th>
+                <th class="py-2.5 px-2">Status</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody" class="divide-y divide-slate-100">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: GUARDS, LOCATIONS & SHIFTS -->
+    <section id="view-setup" class="hidden space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- Manage Checkpoints -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <h2 class="font-bold text-slate-800 text-base">Patrol Locations (Checkpoints)</h2>
+          <div class="flex gap-2">
+            <input type="text" id="newCheckpointName" placeholder="e.g. Main Gate" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <input type="text" id="newCheckpointZone" placeholder="Zone (opt.)" class="w-28 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <button onclick="addCheckpoint()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2 rounded-xl">
+              Add
+            </button>
+          </div>
+          <ul id="checkpointManageList" class="divide-y divide-slate-100 max-h-64 overflow-y-auto"></ul>
+        </div>
+
+        <!-- Manage Guards -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <h2 class="font-bold text-slate-800 text-base">Guard Roster</h2>
+          <div class="flex gap-2">
+            <input type="text" id="newGuardId" placeholder="ID (G-101)" class="w-24 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <input type="text" id="newGuardName" placeholder="Guard Full Name" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <button onclick="addGuard()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-4 py-2 rounded-xl">
+              Add
+            </button>
+          </div>
+          <ul id="guardManageList" class="divide-y divide-slate-100 max-h-64 overflow-y-auto"></ul>
+        </div>
+      </div>
+
+      <!-- Fixed Duty Shift Hours -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+        <h2 class="font-bold text-slate-800 text-base">Fixed Duty Shift Timings (24-Hour Format)</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Day Shift Start (Hour 0–23)</label>
+            <input type="number" id="dayStartInput" min="0" max="23" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Day Shift End (Hour 0–23)</label>
+            <input type="number" id="dayEndInput" min="0" max="23" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Night Shift Start (Hour 0–23)</label>
+            <input type="number" id="nightStartInput" min="0" max="23" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Night Shift End (Hour 0–23)</label>
+            <input type="number" id="nightEndInput" min="0" max="23" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <button onclick="saveShiftSettings()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl">
+          Save Shift Timings
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB 4: QR GENERATOR & PRINTABLE SHEET -->
+    <section id="view-qrprint" class="hidden space-y-4">
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div>
+          <h2 class="font-bold text-slate-800 text-base">Printable Checkpoint QR Codes</h2>
+          <p class="text-xs text-slate-500">Print and mount these QR codes at each physical patrol location.</p>
+        </div>
+        <button onclick="window.print()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm px-4 py-2.5 rounded-xl">
+          Print QR Checkpoint Sheet
+        </button>
+      </div>
+
+      <div id="printableArea" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+        <!-- QR cards generated dynamically -->
+      </div>
+    </section>
+
+    <!-- TAB 5: CLOUD SYNC & SHARE APP -->
+    <section id="view-share" class="hidden space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- Firebase Configuration -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <h2 class="font-bold text-slate-800 text-base">1. Cloud Sync (Firebase)</h2>
+          <p class="text-xs text-slate-600">
+            This app is already connected to your Firebase project, so there is nothing to paste. Use the box below only to switch to a different Firebase project.
+          </p>
+          <textarea id="firebaseConfigInput" rows="6" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}' class="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono bg-slate-50"></textarea>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="saveFirebaseConfig()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl">
+              Save & Connect Cloud
+            </button>
+            <button onclick="disconnectFirebase()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold px-3.5 py-2.5 rounded-xl">
+              Reset to Default Cloud
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <h2 class="font-bold text-slate-800 text-base">Supervisor PIN</h2>
+          <p id="pinStatusText" class="text-xs text-slate-600"></p>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="changePin()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl">Set / Change PIN</button>
+            <button onclick="lockNow()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold px-3.5 py-2.5 rounded-xl">Lock this phone now</button>
+          </div>
+        </div>
+
+        <!-- Share Magic Link & QR -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+          <h2 class="font-bold text-slate-800 text-base">2. Share App Link With Guards</h2>
+          <p class="text-xs text-slate-600">
+            Share this link via WhatsApp or have guards scan the QR code below to open the app on their phone and tap <strong>Add to Home Screen</strong>.
+          </p>
+          <div class="flex gap-2">
+            <input type="text" id="magicShareUrl" readonly class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-slate-50 font-mono" />
+            <button onclick="copyShareUrl()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl">
+              Copy Link
+            </button>
+          </div>
+          <div class="flex flex-col items-center justify-center pt-2">
+            <div id="shareAppQrBox" class="p-3 bg-white border border-slate-200 rounded-xl"></div>
+            <p class="text-[11px] text-slate-500 mt-1.5">Scan with phone camera to open GuardTrack</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // --- BUILT-IN FIREBASE CONFIG (used automatically on every device) ---
+    const DEFAULT_FIREBASE_CFG = {
+      apiKey: "AIzaSyCuyufjNjWKF1CUOfNzrudI_VCzmEWSVxQ",
+      authDomain: "patrol-desk.firebaseapp.com",
+      projectId: "patrol-desk",
+      storageBucket: "patrol-desk.firebasestorage.app",
+      messagingSenderId: "219230400361",
+      appId: "1:219230400361:web:29ccb146dfe689a11a97f8"
+    };
+
+    // --- STATE & STORAGE KEYS ---
+    const STORAGE_KEYS = {
+      CHECKPOINTS: 'gt_checkpoints_v1',
+      GUARDS: 'gt_guards_v1',
+      LOGS: 'gt_logs_v1',
+      SHIFTS: 'gt_shifts_v1',
+      SELECTED_GUARD: 'gt_selected_guard_v1',
+      FIREBASE_CFG: 'gt_firebase_cfg_v1'
+    };
+
+    let checkpoints = JSON.parse(localStorage.getItem(STORAGE_KEYS.CHECKPOINTS) || '[]');
+    let guards = JSON.parse(localStorage.getItem(STORAGE_KEYS.GUARDS) || '[]');
+    let logs = JSON.parse(localStorage.getItem(STORAGE_KEYS.LOGS) || '[]');
+    let shifts = JSON.parse(localStorage.getItem(STORAGE_KEYS.SHIFTS) || '{"dayStart":8,"dayEnd":20,"nightStart":20,"nightEnd":8}');
+    let db = null;
+    let html5QrCode = null;
+    let lastScanTimeMap = {};
+
+    // --- SUPERVISOR PIN (locks tabs 2-5 and manual scan for guards) ---
+    let pinHash = localStorage.getItem('gt_pin_hash') || '';
+    const LOCKED_TABS = ['logs', 'setup', 'qrprint', 'share'];
+    let pinMode = 'unlock';
+
+    function isSupervisor() {
+      return !pinHash || localStorage.getItem('gt_sup') === pinHash;
+    }
+    async function hashPin(p) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('guardtrack-v1:' + p));
+      return Array.from(new Uint8Array(buf)).map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+    function applyLock() {
+      const sup = isSupervisor();
+      document.querySelectorAll('.sup-only').forEach(el => el.classList.toggle('hidden', !sup));
+      const b = document.getElementById('supBtn');
+      if (b) b.textContent = !pinHash ? 'Set PIN' : (sup ? 'Lock' : 'Supervisor');
+      const t = document.getElementById('pinStatusText');
+      if (t) t.textContent = pinHash
+        ? 'A PIN is set. Guards can only use the scanner. Use 4 to 8 digits.'
+        : 'No PIN set. Every phone can see and change everything.';
+      if (!sup) {
+        const open = LOCKED_TABS.find(n => !document.getElementById('view-' + n).classList.contains('hidden'));
+        if (open) switchTab('scanner');
+      }
+    }
+    function supButton() {
+      if (!pinHash) { pinMode = 'create'; showPinModal(); }
+      else if (isSupervisor()) { lockNow(); }
+      else { pinMode = 'unlock'; showPinModal(); }
+    }
+    function changePin() { pinMode = 'create'; showPinModal(); }
+    function lockNow() {
+      if (!pinHash) { showToast('Set a PIN first.', 'warn'); return; }
+      localStorage.removeItem('gt_sup');
+      applyLock();
+      switchTab('scanner');
+      showToast('Locked. Guards can only scan.', 'warn');
+    }
+    function showPinModal() {
+      const create = pinMode === 'create';
+      document.getElementById('pinTitle').textContent = create ? 'Set supervisor PIN' : 'Supervisor login';
+      document.getElementById('pinHint').textContent = create
+        ? 'Choose 4 to 8 digits. Other phones will lock to the scanner only.'
+        : 'Enter your PIN to open logs, guards, QR codes and settings.';
+      const i1 = document.getElementById('pinInput'), i2 = document.getElementById('pinInput2');
+      i1.value = ''; i2.value = '';
+      i2.classList.toggle('hidden', !create);
+      document.getElementById('pinModal').classList.remove('hidden');
+      setTimeout(() => i1.focus(), 50);
+    }
+    function closePinModal() { document.getElementById('pinModal').classList.add('hidden'); }
+    async function submitPin() {
+      const p = document.getElementById('pinInput').value.trim();
+      if (pinMode === 'unlock') {
+        const h = await hashPin(p);
+        if (h === pinHash) {
+          localStorage.setItem('gt_sup', h);
+          closePinModal(); applyLock(); renderAll();
+          showToast('Supervisor unlocked.', 'success');
+        } else {
+          showToast('Wrong PIN.', 'error');
+        }
+        return;
+      }
+      const p2 = document.getElementById('pinInput2').value.trim();
+      if (!/^\d{4,8}$/.test(p)) { showToast('Use 4 to 8 digits only.', 'error'); return; }
+      if (p !== p2) { showToast('The two PINs do not match.', 'error'); return; }
+      const h = await hashPin(p);
+      pinHash = h;
+      localStorage.setItem('gt_pin_hash', h);
+      localStorage.setItem('gt_sup', h);
+      if (db) db.collection('config').doc('master').set({ pinHash: h }, { merge: true }).catch(() => {});
+      closePinModal(); applyLock(); renderAll();
+      showToast(db ? 'PIN saved. Other phones are now locked.' : 'PIN saved on this phone only. Connect to the cloud to lock other phones.', db ? 'success' : 'warn');
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !document.getElementById('pinModal').classList.contains('hidden')) submitPin();
+    });
+
+    // --- INITIALIZE PWA MANIFEST ---
+    (function setupManifest() {
+      const manifest = {
+        name: "GuardTrack Patrol System",
+        short_name: "GuardTrack",
+        start_url: ".",
+        display: "standalone",
+        background_color: "#0f172a",
+        theme_color: "#0f172a",
+        icons: [{
+          src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%2310b981'/><text x='50' y='66' font-size='52' font-weight='bold' text-anchor='middle' fill='%230f172a'>GT</text></svg>",
+          sizes: "192x192",
+          type: "image/svg+xml"
+        }]
+      };
+      const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+      document.getElementById('pwaManifest').setAttribute('href', URL.createObjectURL(blob));
+    })();
+
+    // --- CHECK URL FOR MAGIC FIREBASE CONFIG ---
+    (function checkUrlConfig() {
+      const params = new URLSearchParams(window.location.search);
+      const cfgParam = params.get('cfg');
+      if (cfgParam) {
+        try {
+          const decoded = atob(cfgParam);
+          JSON.parse(decoded);
+          localStorage.setItem(STORAGE_KEYS.FIREBASE_CFG, decoded);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } catch (e) {
+          console.warn('Invalid magic config parameter');
+        }
+      }
+    })();
+
+    // --- FIREBASE INITIALIZATION ---
+    function initFirebase() {
+      const rawCfg = localStorage.getItem(STORAGE_KEYS.FIREBASE_CFG) || JSON.stringify(DEFAULT_FIREBASE_CFG);
+      const badge = document.getElementById('syncStatusBadge');
+      const syncBtn = document.getElementById('syncBtn');
+
+      if (!rawCfg) {
+        db = null;
+        badge.textContent = 'Offline Mode (Local)';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium';
+        syncBtn.classList.add('hidden');
+        return;
+      }
+
+      try {
+        const config = JSON.parse(rawCfg);
+        document.getElementById('firebaseConfigInput').value = JSON.stringify(config, null, 2);
+        if (!firebase.apps.length) {
+          firebase.initializeApp(config);
+        }
+        db = firebase.firestore();
+        db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+
+        badge.textContent = navigator.onLine ? 'Cloud Synced (Firebase)' : 'Offline (Queued)';
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium';
+        syncBtn.classList.remove('hidden');
+
+        // Listen for live cloud logs
+        db.collection('patrol_logs').orderBy('timestampMs', 'desc').limit(200).onSnapshot(snap => {
+          const cloudLogs = [];
+          snap.forEach(doc => cloudLogs.push({ id: doc.id, ...doc.data(), synced: true }));
+          const unsyncedLocal = logs.filter(l => !l.synced && !cloudLogs.some(c => c.scanId === l.scanId));
+          logs = [...unsyncedLocal, ...cloudLogs].sort((a, b) => b.timestampMs - a.timestampMs);
+          localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+          renderAll();
+        });
+
+        // Listen for shared checkpoints & guards
+        db.collection('config').doc('master').onSnapshot(doc => {
+          if (doc.exists) {
+            const data = doc.data();
+            pinHash = (typeof data.pinHash === 'string') ? data.pinHash : '';
+            if (pinHash) localStorage.setItem('gt_pin_hash', pinHash); else localStorage.removeItem('gt_pin_hash');
+            if (localStorage.getItem('gt_sup') && localStorage.getItem('gt_sup') !== pinHash) localStorage.removeItem('gt_sup');
+            if (Array.isArray(data.checkpoints)) {
+              checkpoints = data.checkpoints;
+              localStorage.setItem(STORAGE_KEYS.CHECKPOINTS, JSON.stringify(checkpoints));
+            }
+            if (Array.isArray(data.guards)) {
+              guards = data.guards;
+              localStorage.setItem(STORAGE_KEYS.GUARDS, JSON.stringify(guards));
+            }
+            if (data.shifts) {
+              shifts = data.shifts;
+              localStorage.setItem(STORAGE_KEYS.SHIFTS, JSON.stringify(shifts));
+            }
+            renderAll();
+          }
+        });
+      } catch (err) {
+        showToast('Firebase config error: ' + err.message, 'error');
+      }
+    }
+
+    function pushMasterConfigToCloud() {
+      if (!db) return;
+      db.collection('config').doc('master').set({
+        checkpoints,
+        guards,
+        shifts,
+        updatedAt: Date.now()
+      }, { merge: true }).catch(err => console.warn('Cloud config sync queued:', err));
+    }
+
+    function manualSync() {
+      if (!db) return;
+      const unsynced = logs.filter(l => !l.synced);
+      unsynced.forEach(item => {
+        db.collection('patrol_logs').doc(item.scanId).set({ ...item, synced: true });
+      });
+      pushMasterConfigToCloud();
+      showToast('Synced ' + unsynced.length + ' pending record(s) to cloud.', 'success');
+    }
+
+    // --- SHIFT & ROUND LOGIC ---
+    function detectShift(dateObj) {
+      const hr = dateObj.getHours();
+      const { dayStart, dayEnd, nightStart, nightEnd } = shifts;
+
+      const inRange = (h, start, end) => {
+        if (start < end) return h >= start && h < end;
+        return h >= start || h < end; // crosses midnight
+      };
+
+      if (inRange(hr, Number(dayStart), Number(dayEnd))) return 'Day Shift';
+      if (inRange(hr, Number(nightStart), Number(nightEnd))) return 'Night Shift';
+      return 'Off-Shift';
+    }
+
+    function getCurrentRoundStats() {
+      const now = new Date();
+      const activeShift = detectShift(now);
+      const todayKey = now.toLocaleDateString('en-CA'); // YYYY-MM-DD
+
+      const shiftLogsToday = logs.filter(l => l.dateKey === todayKey && l.shift === activeShift);
+      const totalCps = checkpoints.length;
+
+      if (totalCps === 0) {
+        return { activeShift, roundNumber: 1, scannedInRound: new Set(), totalCps: 0 };
+      }
+
+      // Count completed full rounds in current shift today
+      const countsByCp = {};
+      checkpoints.forEach(cp => countsByCp[cp.id] = 0);
+      shiftLogsToday.forEach(l => {
+        if (countsByCp[l.checkpointId] !== undefined) countsByCp[l.checkpointId]++;
+      });
+
+      const completedRounds = Math.min(...Object.values(countsByCp));
+      const roundNumber = completedRounds + 1;
+
+      const scannedInRound = new Set();
+      checkpoints.forEach(cp => {
+        if (countsByCp[cp.id] >= roundNumber) scannedInRound.add(cp.id);
+      });
+
+      return { activeShift, roundNumber, scannedInRound, totalCps };
+    }
+
+    // --- RECORDING A SCAN ---
+    function processScan(rawCode) {
+      const guardSelect = document.getElementById('activeGuardSelect').value.trim();
+      const customGuard = document.getElementById('customGuardInput').value.trim();
+      const activeGuard = customGuard || guardSelect;
+
+      if (!activeGuard) {
+        showToast('Please select or enter a Guard ID/Name first!', 'error');
+        return;
+      }
+
+      // Match QR text to checkpoint
+      let cleanId = rawCode.trim();
+      if (cleanId.startsWith('GT-CP:')) cleanId = cleanId.replace('GT-CP:', '');
+
+      const cp = checkpoints.find(c => c.id === cleanId || c.name.toLowerCase() === cleanId.toLowerCase());
+      if (!cp) {
+        showToast('Unknown QR Code: "' + rawCode + '". Add this location in Tab 3 first.', 'error');
+        return;
+      }
+
+      // Prevent accidental double scan within 2 minutes
+      const nowMs = Date.now();
+      if (lastScanTimeMap[cp.id] && (nowMs - lastScanTimeMap[cp.id]) < 120000) {
+        showToast('Already scanned "' + cp.name + '" less than 2 minutes ago.', 'warn');
+        return;
+      }
+      lastScanTimeMap[cp.id] = nowMs;
+
+      const now = new Date();
+      const { activeShift, roundNumber } = getCurrentRoundStats();
+      const scanId = 'scan_' + nowMs + '_' + Math.random().toString(36).slice(2, 6);
+
+      const entry = {
+        scanId,
+        timestampMs: nowMs,
+        dateKey: now.toLocaleDateString('en-CA'),
+        formattedTime: now.toLocaleString(),
+        guard: activeGuard,
+        checkpointId: cp.id,
+        checkpointName: cp.name,
+        zone: cp.zone || '',
+        shift: activeShift,
+        round: roundNumber,
+        synced: false
+      };
+
+      logs.unshift(entry);
+      localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+      playBeep();
+      showToast(`Verified: ${cp.name} | ${activeShift} (Round #${roundNumber})`, 'success');
+
+      if (db) {
+        db.collection('patrol_logs').doc(scanId).set({ ...entry, synced: true })
+          .then(() => {
+            entry.synced = true;
+            localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+            renderLogs();
+          })
+          .catch(() => {});
+      }
+
+      renderAll();
+    }
+
+    function simulateManualScan() {
+      const cpId = document.getElementById('manualCheckpointSelect').value;
+      if (!cpId) {
+        showToast('Select a checkpoint from the dropdown to simulate a scan.', 'warn');
+        return;
+      }
+      processScan(cpId);
+    }
+
+    // --- CAMERA QR SCANNER ---
+    function startScanner() {
+      if (html5QrCode) return;
+      document.getElementById('reader').innerHTML = '';
+      html5QrCode = new Html5Qrcode("reader");
+      document.getElementById('startCamBtn').classList.add('hidden');
+      document.getElementById('stopCamBtn').classList.remove('hidden');
+
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => processScan(decodedText),
+        () => {}
+      ).catch(err => {
+        showToast('Camera error: ' + err, 'error');
+        stopScanner();
+      });
+    }
+
+    function stopScanner() {
+      if (!html5QrCode) return;
+      html5QrCode.stop().then(() => {
+        html5QrCode.clear();
+        html5QrCode = null;
+        document.getElementById('reader').innerHTML = 'Camera preview is off. Tap "Start Camera Scanner" below.';
+        document.getElementById('startCamBtn').classList.remove('hidden');
+        document.getElementById('stopCamBtn').classList.add('hidden');
+      }).catch(() => {
+        html5QrCode = null;
+      });
+    }
+
+    // --- CHECKPOINTS & GUARDS MANAGEMENT ---
+    function addCheckpoint() {
+      const nameInput = document.getElementById('newCheckpointName');
+      const zoneInput = document.getElementById('newCheckpointZone');
+      const name = nameInput.value.trim();
+      const zone = zoneInput.value.trim();
+      if (!name) return;
+
+      const id = 'CP-' + Date.now().toString(36).toUpperCase();
+      checkpoints.push({ id, name, zone });
+      localStorage.setItem(STORAGE_KEYS.CHECKPOINTS, JSON.stringify(checkpoints));
+      nameInput.value = '';
+      zoneInput.value = '';
+      pushMasterConfigToCloud();
+      renderAll();
+      showToast('Added checkpoint: ' + name, 'success');
+    }
+
+    function removeCheckpoint(id) {
+      checkpoints = checkpoints.filter(c => c.id !== id);
+      localStorage.setItem(STORAGE_KEYS.CHECKPOINTS, JSON.stringify(checkpoints));
+      pushMasterConfigToCloud();
+      renderAll();
+    }
+
+    function addGuard() {
+      const idInput = document.getElementById('newGuardId');
+      const nameInput = document.getElementById('newGuardName');
+      const gid = idInput.value.trim();
+      const gname = nameInput.value.trim();
+      if (!gid || !gname) return;
+
+      guards.push({ id: gid, name: gname });
+      localStorage.setItem(STORAGE_KEYS.GUARDS, JSON.stringify(guards));
+      idInput.value = '';
+      nameInput.value = '';
+      pushMasterConfigToCloud();
+      renderAll();
+      showToast('Added guard: ' + gid + ' - ' + gname, 'success');
+    }
+
+    function removeGuard(index) {
+      guards.splice(index, 1);
+      localStorage.setItem(STORAGE_KEYS.GUARDS, JSON.stringify(guards));
+      pushMasterConfigToCloud();
+      renderAll();
+    }
+
+    function saveSelectedGuard() {
+      const sel = document.getElementById('activeGuardSelect').value;
+      const custom = document.getElementById('customGuardInput').value;
+      localStorage.setItem(STORAGE_KEYS.SELECTED_GUARD, JSON.stringify({ sel, custom }));
+    }
+
+    function saveShiftSettings() {
+      shifts = {
+        dayStart: Number(document.getElementById('dayStartInput').value),
+        dayEnd: Number(document.getElementById('dayEndInput').value),
+        nightStart: Number(document.getElementById('nightStartInput').value),
+        nightEnd: Number(document.getElementById('nightEndInput').value)
+      };
+      localStorage.setItem(STORAGE_KEYS.SHIFTS, JSON.stringify(shifts));
+      pushMasterConfigToCloud();
+      renderAll();
+      showToast('Duty shift timings updated.', 'success');
+    }
+
+    // --- CLOUD CONFIG & SHARE ---
+    function saveFirebaseConfig() {
+      const raw = document.getElementById('firebaseConfigInput').value.trim();
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.projectId || !parsed.apiKey) throw new Error('Missing apiKey or projectId');
+        localStorage.setItem(STORAGE_KEYS.FIREBASE_CFG, JSON.stringify(parsed));
+        showToast('Saved. Reloading to connect...', 'success');
+        setTimeout(() => location.reload(), 800);
+      } catch (e) {
+        showToast('Invalid JSON config. Paste the exact Firebase config object.', 'error');
+      }
+    }
+
+    function disconnectFirebase() {
+      localStorage.removeItem(STORAGE_KEYS.FIREBASE_CFG);
+      showToast('Reset to the default cloud. Reloading...', 'warn');
+      setTimeout(() => location.reload(), 800);
+    }
+
+    function copyShareUrl() {
+      const input = document.getElementById('magicShareUrl');
+      input.select();
+      navigator.clipboard.writeText(input.value);
+      showToast('App link copied! Paste it in WhatsApp to share.', 'success');
+    }
+
+    // --- EXPORT & CLEAR LOGS ---
+    function exportCSV() {
+      if (!logs.length) {
+        showToast('No patrol logs available to export.', 'warn');
+        return;
+      }
+      const headers = ['Date & Time', 'Guard', 'Checkpoint', 'Zone', 'Shift', 'Round', 'Sync Status'];
+      const rows = logs.map(l => [
+        `"${l.formattedTime}"`,
+        `"${l.guard}"`,
+        `"${l.checkpointName}"`,
+        `"${l.zone || ''}"`,
+        `"${l.shift}"`,
+        l.round,
+        l.synced ? 'Cloud Synced' : 'Local Only'
+      ]);
+      const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `guardtrack_patrol_${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+    }
+
+    function clearLocalLogs() {
+      if (!confirm('Clear all patrol logs stored on this device?')) return;
+      logs = [];
+      localStorage.setItem(STORAGE_KEYS.LOGS, '[]');
+      renderAll();
+      showToast('Local patrol logs cleared.', 'warn');
+    }
+
+    // --- UI RENDERING ---
+    function switchTab(tabName) {
+      if (LOCKED_TABS.includes(tabName) && !isSupervisor()) { pinMode = 'unlock'; showPinModal(); return; }
+      ['scanner', 'logs', 'setup', 'qrprint', 'share'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tabName);
+        const btn = document.getElementById('tab-' + t);
+        if (t === tabName) {
+          btn.classList.add('border-emerald-400', 'text-emerald-400', 'font-semibold');
+          btn.classList.remove('border-transparent', 'text-slate-300');
+        } else {
+          btn.classList.remove('border-emerald-400', 'text-emerald-400', 'font-semibold');
+          btn.classList.add('border-transparent', 'text-slate-300');
+        }
+      });
+      if (tabName === 'qrprint') renderQrPrintSheet();
+      if (tabName === 'share') renderShareTab();
+    }
+
+    function renderAll() {
+      applyLock();
+      // Populate Guard Select
+      const guardSel = document.getElementById('activeGuardSelect');
+      const savedGuard = JSON.parse(localStorage.getItem(STORAGE_KEYS.SELECTED_GUARD) || '{}');
+      guardSel.innerHTML = '<option value="">-- Choose Guard --</option>' +
+        guards.map(g => `<option value="${g.id} - ${g.name}">${g.id} — ${g.name}</option>`).join('');
+      if (savedGuard.sel) guardSel.value = savedGuard.sel;
+      if (savedGuard.custom && !document.getElementById('customGuardInput').value) {
+        document.getElementById('customGuardInput').value = savedGuard.custom;
+      }
+
+      // Populate Manual Checkpoint Select
+      const manualSel = document.getElementById('manualCheckpointSelect');
+      manualSel.innerHTML = '<option value="">-- Select Checkpoint to Simulate Scan --</option>' +
+        checkpoints.map(c => `<option value="${c.id}">${c.name} ${c.zone ? '(' + c.zone + ')' : ''}</option>`).join('');
+
+      // Render Round Checklist
+      const { activeShift, roundNumber, scannedInRound, totalCps } = getCurrentRoundStats();
+      document.getElementById('headerShiftBadge').textContent = `Active Window: ${activeShift}`;
+      document.getElementById('currentRoundBadge').textContent = `Round #${roundNumber}`;
+      document.getElementById('roundSummarySubtitle').textContent = `${scannedInRound.size} of ${totalCps} checkpoints scanned in ${activeShift}`;
+
+      const checklistEl = document.getElementById('checkpointChecklist');
+      if (totalCps === 0) {
+        checklistEl.innerHTML = `<div class="text-xs text-slate-500 bg-slate-50 p-4 rounded-xl text-center">No checkpoints added yet. Open <strong>Tab 3: Guards & Locations</strong> to add patrol checkpoints.</div>`;
+      } else {
+        checklistEl.innerHTML = checkpoints.map(cp => {
+          const done = scannedInRound.has(cp.id);
+          return `
+            <div class="flex items-center justify-between p-3 rounded-xl border ${done ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}">
+              <div>
+                <p class="text-sm font-semibold ${done ? 'text-emerald-900' : 'text-slate-800'}">${cp.name}</p>
+                <p class="text-[11px] text-slate-500">${cp.zone || 'General Zone'} &bull; ID: ${cp.id}</p>
+              </div>
+              <span class="text-xs font-bold px-2.5 py-1 rounded-full ${done ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'}">
+                ${done ? 'Scanned' : 'Pending'}
+              </span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Render Setup Lists
+      document.getElementById('checkpointManageList').innerHTML = checkpoints.length
+        ? checkpoints.map(c => `
+            <li class="py-2.5 flex items-center justify-between text-sm">
+              <div><span class="font-semibold">${c.name}</span> <span class="text-xs text-slate-500">${c.zone ? '(' + c.zone + ')' : ''}</span></div>
+              <button onclick="removeCheckpoint('${c.id}')" class="text-xs text-rose-600 hover:underline">Remove</button>
+            </li>`).join('')
+        : '<li class="py-3 text-xs text-slate-400">No checkpoints configured yet.</li>';
+
+      document.getElementById('guardManageList').innerHTML = guards.length
+        ? guards.map((g, idx) => `
+            <li class="py-2.5 flex items-center justify-between text-sm">
+              <div><span class="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded mr-1.5">${g.id}</span><span class="font-semibold">${g.name}</span></div>
+              <button onclick="removeGuard(${idx})" class="text-xs text-rose-600 hover:underline">Remove</button>
+            </li>`).join('')
+        : '<li class="py-3 text-xs text-slate-400">No guards added yet.</li>';
+
+      document.getElementById('dayStartInput').value = shifts.dayStart;
+      document.getElementById('dayEndInput').value = shifts.dayEnd;
+      document.getElementById('nightStartInput').value = shifts.nightStart;
+      document.getElementById('nightEndInput').value = shifts.nightEnd;
+
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const filter = document.getElementById('filterShiftSelect').value;
+      const filtered = filter === 'ALL' ? logs : logs.filter(l => l.shift === filter);
+      const tbody = document.getElementById('logsTableBody');
+
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-xs text-slate-400">No patrol scans recorded yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-2 text-xs font-mono text-slate-600">${l.formattedTime}</td>
+          <td class="py-2.5 px-2 font-semibold text-slate-800">${l.guard}</td>
+          <td class="py-2.5 px-2">${l.checkpointName}</td>
+          <td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">${l.shift}</span></td>
+          <td class="py-2.5 px-2 font-bold text-emerald-700">#${l.round}</td>
+          <td class="py-2.5 px-2 text-xs">${l.synced ? '<span class="text-emerald-600 font-semibold">Synced</span>' : '<span class="text-amber-600">Local</span>'}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderQrPrintSheet() {
+      const container = document.getElementById('printableArea');
+      if (!checkpoints.length) {
+        container.innerHTML = '<div class="col-span-full bg-white p-6 rounded-2xl text-center text-sm text-slate-500">Add checkpoints in Tab 3 first to generate printable QR cards.</div>';
+        return;
+      }
+      container.innerHTML = checkpoints.map(cp => `
+        <div class="print-card bg-white rounded-2xl border border-slate-300 p-5 flex flex-col items-center text-center shadow-sm">
+          <span class="text-[10px] uppercase tracking-widest font-bold text-slate-400 mb-1">GuardTrack Checkpoint</span>
+          <h3 class="font-bold text-lg text-slate-900">${cp.name}</h3>
+          <p class="text-xs text-slate-500 mb-3">${cp.zone || 'Patrol Point'}</p>
+          <div id="qr-box-${cp.id}" class="p-2 bg-white"></div>
+          <p class="text-[11px] font-mono text-slate-500 mt-2">GT-CP:${cp.id}</p>
+        </div>
+      `).join('');
+
+      checkpoints.forEach(cp => {
+        const el = document.getElementById('qr-box-' + cp.id);
+        el.innerHTML = '';
+        new QRCode(el, { text: 'GT-CP:' + cp.id, width: 150, height: 150 });
+      });
+    }
+
+    function renderShareTab() {
+      const baseUrl = window.location.origin + window.location.pathname;
+      const fullUrl = baseUrl;
+
+      document.getElementById('magicShareUrl').value = fullUrl;
+      const qrBox = document.getElementById('shareAppQrBox');
+      qrBox.innerHTML = '';
+      new QRCode(qrBox, { text: fullUrl, width: 170, height: 170 });
+    }
+
+    // --- UTILITIES ---
+    function showToast(msg, type = 'success') {
+      const banner = document.getElementById('toastBanner');
+      banner.textContent = msg;
+      banner.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-3 rounded-xl shadow-xl font-semibold text-xs sm:text-sm text-center ' +
+        (type === 'error' ? 'bg-rose-600 text-white' : type === 'warn' ? 'bg-amber-500 text-slate-950' : 'bg-emerald-600 text-white');
+      banner.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => banner.classList.add('hidden'), 3500);
+    }
+
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.15);
+      } catch (e) {}
+    }
+
+    setInterval(() => {
+      document.getElementById('liveClock').textContent = new Date().toLocaleTimeString();
+    }, 1000);
+
+    window.addEventListener('online', () => {
+      const badge = document.getElementById('syncStatusBadge');
+      if (db) badge.textContent = 'Cloud Synced (Firebase)';
+    });
+    window.addEventListener('offline', () => {
+      const badge = document.getElementById('syncStatusBadge');
+      if (db) badge.textContent = 'Offline (Queued)';
+    });
+
+    // Boot
+    initFirebase();
+    renderAll();
+  </script>
+</body>
+</html>
